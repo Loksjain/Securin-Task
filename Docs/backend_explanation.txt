@@ -1,0 +1,75 @@
+Backend Code Explanation
+========================
+
+This document provides a detailed explanation of the Python backend code, which is responsible for parsing the recipe data, storing it in a database, and exposing it through a REST API. The backend is structured into several key files as described in the project documentation.
+
+
+File: backend/database.py
+-------------------------
+This file contains all the logic for interacting with the SQLite database. Its primary responsibilities are creating the database schema and seeding it with data from the `US_recipes_null.json` file.
+
+### Key Functions:
+
+#### `get_db_connection()`
+*   **Purpose**: Establishes and returns a connection to the SQLite database file (`my_database.db`).
+*   **How it Works**: It uses Python's built-in `sqlite3` library to connect to the database. This function is used by other functions to execute SQL commands.
+
+#### `init_db(conn)`
+*   **Purpose**: Initializes the database by creating the `recipes` table if it doesn't already exist.
+*   **How it Works**: It reads the SQL commands from `schema.sql` and executes them. This ensures the table structure matches the design, including all columns, data types, and indexes.
+
+#### `seed_database(json_path, db_path, force_reload=False)`
+*   **Purpose**: The core data ingestion function. It reads the `US_recipes_null.json` file, cleans the data, and inserts it into the `recipes` table.
+*   **How it Works**:
+    1.  **Check for Existing Data**: If `force_reload` is `False`, it first checks if the `recipes` table already contains data. If so, it skips the seeding process to avoid duplication.
+    2.  **Load JSON**: It opens and parses the JSON file, which contains a dictionary of recipe objects.
+    3.  **Iterate and Clean**: It loops through each recipe in the JSON data. For each recipe, it performs several cleaning and normalization steps:
+        *   **Handle Nulls**: For numeric fields like `rating`, `prep_time`, `cook_time`, and `total_time`, it checks for `null`, `"NaN"`, or other invalid values and converts them to `NULL` for the database. This ensures data integrity.
+        *   **Parse Servings**: It uses regular expressions to extract the numeric serving count from the `serves` string (e.g., "8 servings" becomes `8`). This is stored in the `serves_count` column.
+        *   **Parse Calories**: It extracts the numeric calorie value from the `nutrients` object (e.g., `"389 kcal"` becomes `389.0`) and stores it in the dedicated `calories` column. This is crucial for enabling numeric filtering on calories.
+        *   **Serialize JSON Fields**: Complex objects like `nutrients` and arrays like `ingredients` and `instructions` are serialized into JSON strings before being stored in their respective `TEXT` columns.
+    4.  **Database Insertion**: It constructs an `INSERT` SQL statement for each cleaned recipe and executes it, adding the record to the `recipes` table. The `source_id` (the original key from the JSON file) is stored to maintain a link to the source data.
+
+
+File: backend/app.py
+--------------------
+This file implements the REST API server using Python's built-in `http.server`. It defines the API endpoints that the frontend application will use to fetch and search for recipe data.
+
+### Key Functions & Endpoints:
+
+#### `run(server_class=HTTPServer, handler_class=RecipeRequestHandler, ...)`
+*   **Purpose**: Starts the HTTP server on a specified host and port (e.g., `127.0.0.1:8000`).
+*   **How it Works**: It initializes an `HTTPServer` with a custom request handler (`RecipeRequestHandler`) and serves requests indefinitely until the program is stopped.
+
+#### `RecipeRequestHandler(BaseHTTPRequestHandler)`
+*   **Purpose**: This class handles all incoming HTTP requests. It parses the URL and query parameters to determine which data to fetch from the database.
+*   **How it Works**: The `do_GET` method is the entry point for all `GET` requests. It uses Python's `urllib.parse` to break down the request path and query string.
+
+#### Endpoint: `GET /api/recipes`
+*   **Functionality**: Fetches a paginated list of all recipes, sorted by `rating` in descending order.
+*   **Query Parameters**:
+    *   `page` (default: 1): The page number to retrieve.
+    *   `limit` (default: 10): The number of recipes per page.
+*   **Database Interaction**: It constructs a `SELECT` query with `ORDER BY rating DESC`, `LIMIT`, and `OFFSET` clauses to fetch the correct slice of data from the database. It also performs a `COUNT(*)` query to get the total number of recipes for the pagination metadata.
+
+#### Endpoint: `GET /api/recipes/search`
+*   **Functionality**: Provides advanced filtering capabilities based on multiple criteria.
+*   **Query Parameters**:
+    *   `title`, `cuisine`: These are used to build `WHERE` clauses with the `LIKE` operator for partial, case-insensitive text matching (e.g., `WHERE lower(title) LIKE '%pie%'`).
+    *   `rating`, `total_time`, `calories`, etc.: These parameters support numeric comparisons. The handler parses operators like `<=`, `>=`, `<`, `>`, and `=` from the query string (e.g., `rating=>=4.5`) to build the appropriate `WHERE` clauses (e.g., `WHERE rating >= 4.5`).
+    *   `page` and `limit` are also supported for pagination.
+*   **Database Interaction**: This is the most complex query builder. It dynamically constructs a `SELECT` statement by adding `WHERE` conditions based on the provided query parameters. This allows for flexible and powerful searching.
+
+#### Endpoint: `GET /api/health`
+*   **Functionality**: A simple health-check endpoint.
+*   **How it Works**: It returns a basic JSON response like `{"status": "ok"}` with a 200 status code to indicate that the API server is running.
+
+### Main Execution Block (`if __name__ == "__main__":`)
+
+*   **Purpose**: This is the script's entry point when run from the command line.
+*   **How it Works**:
+    1.  **Argument Parsing**: It uses `argparse` to handle command-line arguments like `--reload-data`, `--db-path`, and `--json-path`.
+    2.  **Database Seeding**: It calls the `seed_database` function from `database.py` to ensure the database is populated before starting the server.
+    3.  **Server Start**: It calls the `run()` function to start the HTTP server, making the API available for the frontend application.
+
+This structure effectively separates the data layer (`database.py`) from the presentation/API layer (`app.py`), which is a standard practice in software engineering for creating maintainable and scalable applications.
